@@ -74,7 +74,7 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
    * @returns The client information or undefined
    */
   async clientInformation(): Promise<OAuthClientInformationFull | undefined> {
-    debugLog('Reading client info')
+    debugLog('Reading client info', { serverUrlHash: this.serverUrlHash })
     if (this.staticOAuthClientInfo) {
       debugLog('Returning static client info')
       return this.staticOAuthClientInfo
@@ -84,7 +84,7 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
       'client_info.json',
       OAuthClientInformationFullSchema,
     )
-    debugLog('Client info result:', clientInfo ? 'Found' : 'Not found')
+    debugLog('Client info result:', clientInfo ? `Found (client_id: ${clientInfo.client_id})` : 'Not found')
     return clientInfo
   }
 
@@ -93,8 +93,34 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
    * @param clientInformation The client information to save
    */
   async saveClientInformation(clientInformation: OAuthClientInformationFull): Promise<void> {
-    debugLog('Saving client info', { client_id: clientInformation.client_id })
-    await writeJsonFile(this.serverUrlHash, 'client_info.json', clientInformation)
+    debugLog('⚠️ Saving client info', {
+      client_id: clientInformation.client_id,
+      token_endpoint_auth_method: clientInformation.token_endpoint_auth_method,
+      has_client_secret: !!clientInformation.client_secret,
+      serverUrlHash: this.serverUrlHash,
+      stackTrace: new Error().stack,
+    })
+
+    // IMPORTANT: For PKCE (token_endpoint_auth_method: "none"), we should NOT use client_secret
+    // Some servers incorrectly return client_secret even for public clients
+    // Remove it to prevent authentication errors during token exchange
+    let infoToSave = clientInformation
+    if (clientInformation.token_endpoint_auth_method === 'none' && clientInformation.client_secret) {
+      debugLog('⚠️ Removing client_secret for PKCE public client (token_endpoint_auth_method: none)')
+      const { client_secret, ...withoutSecret } = clientInformation
+      infoToSave = withoutSecret as OAuthClientInformationFull
+    }
+
+    await writeJsonFile(this.serverUrlHash, 'client_info.json', infoToSave)
+    debugLog('✅ Client info saved successfully')
+
+    // Verify the save worked
+    const saved = await this.clientInformation()
+    if (!saved || saved.client_id !== clientInformation.client_id) {
+      debugLog('❌ WARNING: Client info verification failed!')
+      throw new Error('Failed to persist client information - verification failed')
+    }
+    debugLog('✅ Client info verified')
   }
 
   /**
@@ -207,7 +233,9 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
    * @param scope The scope of credentials to invalidate
    */
   async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier'): Promise<void> {
-    debugLog(`Invalidating credentials: ${scope}`)
+    debugLog(`Invalidating credentials: ${scope}`, {
+      stackTrace: new Error().stack,
+    })
 
     switch (scope) {
       case 'all':
@@ -216,22 +244,22 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
           deleteConfigFile(this.serverUrlHash, 'tokens.json'),
           deleteConfigFile(this.serverUrlHash, 'code_verifier.txt'),
         ])
-        debugLog('All credentials invalidated')
+        debugLog('❌ All credentials invalidated')
         break
 
       case 'client':
         await deleteConfigFile(this.serverUrlHash, 'client_info.json')
-        debugLog('Client information invalidated')
+        debugLog('❌ Client information invalidated')
         break
 
       case 'tokens':
         await deleteConfigFile(this.serverUrlHash, 'tokens.json')
-        debugLog('OAuth tokens invalidated')
+        debugLog('❌ OAuth tokens invalidated')
         break
 
       case 'verifier':
         await deleteConfigFile(this.serverUrlHash, 'code_verifier.txt')
-        debugLog('Code verifier invalidated')
+        debugLog('❌ Code verifier invalidated')
         break
 
       default:

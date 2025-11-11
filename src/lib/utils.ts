@@ -333,40 +333,9 @@ export async function connectToRemoteServer(
 
     return transport
   } catch (error: any) {
-    // Check if it's a protocol error and we should attempt fallback
-    if (
-      error instanceof Error &&
-      shouldAttemptFallback &&
-      (error.message.includes('405') ||
-        error.message.includes('Method Not Allowed') ||
-        error.message.includes('404') ||
-        error.message.includes('Not Found'))
-    ) {
-      log(`Received error: ${error.message}`)
-
-      // If we've already tried falling back once, throw an error
-      if (recursionReasons.has(REASON_TRANSPORT_FALLBACK)) {
-        const errorMessage = `Already attempted transport fallback. Giving up.`
-        log(errorMessage)
-        throw new Error(errorMessage)
-      }
-
-      log(`Recursively reconnecting for reason: ${REASON_TRANSPORT_FALLBACK}`)
-
-      // Add to recursion reasons set
-      recursionReasons.add(REASON_TRANSPORT_FALLBACK)
-
-      // Recursively call connectToRemoteServer with the updated recursion tracking
-      return connectToRemoteServer(
-        client,
-        serverUrl,
-        authProvider,
-        headers,
-        authInitializer,
-        sseTransport ? 'http-only' : 'sse-only',
-        recursionReasons,
-      )
-    } else if (error instanceof UnauthorizedError || (error instanceof Error && error.message.includes('Unauthorized'))) {
+    // Handle authentication errors first, before checking for transport fallback
+    // This ensures we complete auth on the current transport before attempting fallback
+    if (error instanceof UnauthorizedError || (error instanceof Error && error.message.includes('Unauthorized'))) {
       log('Authentication required. Initializing auth...')
       debugLog('Authentication error detected', {
         errorCode: error instanceof OAuthError ? error.errorCode : undefined,
@@ -411,6 +380,36 @@ export async function connectToRemoteServer(
         // Recursively call connectToRemoteServer with the updated recursion tracking
         return connectToRemoteServer(client, serverUrl, authProvider, headers, authInitializer, transportStrategy, recursionReasons)
       } catch (authError: any) {
+        // If auth fails and we should attempt fallback, check if it's a protocol error
+        if (
+          authError instanceof Error &&
+          shouldAttemptFallback &&
+          !recursionReasons.has(REASON_TRANSPORT_FALLBACK) &&
+          (authError.message.includes('405') ||
+            authError.message.includes('Method Not Allowed') ||
+            authError.message.includes('404') ||
+            authError.message.includes('Not Found'))
+        ) {
+          log(`Authorization failed with protocol error: ${authError.message}. Attempting transport fallback...`)
+          debugLog('Falling back to alternate transport after auth failure', {
+            errorMessage: authError.message,
+          })
+
+          // Add to recursion reasons set
+          recursionReasons.add(REASON_TRANSPORT_FALLBACK)
+
+          // Recursively call connectToRemoteServer with alternate transport
+          return connectToRemoteServer(
+            client,
+            serverUrl,
+            authProvider,
+            headers,
+            authInitializer,
+            sseTransport ? 'http-only' : 'sse-only',
+            recursionReasons,
+          )
+        }
+
         log('Authorization error:', authError)
         debugLog('Authorization error during finishAuth', {
           errorMessage: authError.message,
@@ -418,6 +417,41 @@ export async function connectToRemoteServer(
         })
         throw authError
       }
+    }
+
+    // Check if it's a protocol error and we should attempt fallback
+    if (
+      error instanceof Error &&
+      shouldAttemptFallback &&
+      (error.message.includes('405') ||
+        error.message.includes('Method Not Allowed') ||
+        error.message.includes('404') ||
+        error.message.includes('Not Found'))
+    ) {
+      log(`Received error: ${error.message}`)
+
+      // If we've already tried falling back once, throw an error
+      if (recursionReasons.has(REASON_TRANSPORT_FALLBACK)) {
+        const errorMessage = `Already attempted transport fallback. Giving up.`
+        log(errorMessage)
+        throw new Error(errorMessage)
+      }
+
+      log(`Recursively reconnecting for reason: ${REASON_TRANSPORT_FALLBACK}`)
+
+      // Add to recursion reasons set
+      recursionReasons.add(REASON_TRANSPORT_FALLBACK)
+
+      // Recursively call connectToRemoteServer with the updated recursion tracking
+      return connectToRemoteServer(
+        client,
+        serverUrl,
+        authProvider,
+        headers,
+        authInitializer,
+        sseTransport ? 'http-only' : 'sse-only',
+        recursionReasons,
+      )
     } else {
       log('Connection error:', error)
       debugLog('Connection error', {
