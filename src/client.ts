@@ -12,6 +12,7 @@
 import { EventEmitter } from 'events'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { ListResourcesResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import { discoverOAuthProtectedResourceMetadata } from '@modelcontextprotocol/sdk/client/auth.js'
 import { NodeOAuthClientProvider } from './lib/node-oauth-client-provider'
 import { parseCommandLineArgs, setupSignalHandlers, log, MCP_REMOTE_VERSION, connectToRemoteServer, TransportStrategy } from './lib/utils'
 import { StaticOAuthClientInformationFull, StaticOAuthClientMetadata } from './lib/types'
@@ -37,6 +38,18 @@ async function runClient(
   // Create a lazy auth coordinator
   const authCoordinator = createLazyAuthCoordinator(serverUrlHash, callbackPort, events, authTimeoutMs)
 
+  // Discover default scope from Protected Resource Metadata
+  let defaultScope: string | undefined
+  try {
+    const resourceMetadata = await discoverOAuthProtectedResourceMetadata(serverUrl)
+    if (resourceMetadata?.scopes_supported && resourceMetadata.scopes_supported.length > 0) {
+      defaultScope = resourceMetadata.scopes_supported.join(' ')
+      log(`Discovered scopes from Protected Resource Metadata: ${defaultScope}`)
+    }
+  } catch (error) {
+    // Ignore errors - Protected Resource Metadata is optional
+  }
+
   // Create the OAuth client provider
   const authProvider = new NodeOAuthClientProvider({
     serverUrl,
@@ -45,6 +58,7 @@ async function runClient(
     clientName: 'MCP CLI Client',
     staticOAuthClientMetadata,
     staticOAuthClientInfo,
+    defaultScope,
     serverUrlHash,
   })
 

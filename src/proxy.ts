@@ -11,6 +11,7 @@
 
 import { EventEmitter } from 'events'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { discoverOAuthProtectedResourceMetadata } from '@modelcontextprotocol/sdk/client/auth.js'
 import { connectToRemoteServer, log, mcpProxy, parseCommandLineArgs, setupSignalHandlers, TransportStrategy } from './lib/utils'
 import { StaticOAuthClientInformationFull, StaticOAuthClientMetadata } from './lib/types'
 import { NodeOAuthClientProvider } from './lib/node-oauth-client-provider'
@@ -38,6 +39,18 @@ async function runProxy(
   // Create a lazy auth coordinator
   const authCoordinator = createLazyAuthCoordinator(serverUrlHash, callbackPort, events, authTimeoutMs)
 
+  // Discover default scope from Protected Resource Metadata
+  let defaultScope: string | undefined
+  try {
+    const resourceMetadata = await discoverOAuthProtectedResourceMetadata(serverUrl)
+    if (resourceMetadata?.scopes_supported && resourceMetadata.scopes_supported.length > 0) {
+      defaultScope = resourceMetadata.scopes_supported.join(' ')
+      log(`Discovered scopes from Protected Resource Metadata: ${defaultScope}`)
+    }
+  } catch (error) {
+    // Ignore errors - Protected Resource Metadata is optional
+  }
+
   // Create the OAuth client provider
   const authProvider = new NodeOAuthClientProvider({
     serverUrl,
@@ -47,6 +60,7 @@ async function runProxy(
     staticOAuthClientMetadata,
     staticOAuthClientInfo,
     authorizeResource,
+    defaultScope,
     serverUrlHash,
   })
 

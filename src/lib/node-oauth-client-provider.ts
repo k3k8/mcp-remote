@@ -60,6 +60,7 @@ export class NodeOAuthClientProvider implements OAuthClientProvider {
       client_uri: this.clientUri,
       software_id: this.softwareId,
       software_version: this.softwareVersion,
+      ...(this.options.defaultScope ? { scope: this.options.defaultScope } : {}),
       ...this.staticOAuthClientMetadata,
     }
   }
